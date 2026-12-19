@@ -1,0 +1,13 @@
+# Build outputs
+build/
+dist/
+*.app/
+*.dmg
+
+# macOS & IDE
+.DS_Store
+.swiftpm/
+.build/
+*.xcodeproj/
+*.xcworkspace/
+xcuserdata/

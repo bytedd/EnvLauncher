@@ -1,0 +1,101 @@
+name: Build & Package DMG
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-dmg:
+    name: Build Apple Silicon (arm64) macOS DMG
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve version & build metadata
+        id: meta
+        shell: bash
+        run: |
+          BASE_VER="$(tr -d '[:space:]' < VERSION)"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG_VER="${GITHUB_REF#refs/tags/v}"
+            echo "version=${TAG_VER}" >> "$GITHUB_OUTPUT"
+            echo "is_tag=true" >> "$GITHUB_OUTPUT"
+            echo "release_tag=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+          else
+            SHORT_SHA="${GITHUB_SHA::7}"
+            echo "version=${BASE_VER}-build.${GITHUB_RUN_NUMBER}.${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+            echo "is_tag=false" >> "$GITHUB_OUTPUT"
+            echo "release_tag=nightly" >> "$GITHUB_OUTPUT"
+          fi
+          echo "build_number=${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+
+      - name: Run Automated Test Suite
+        shell: bash
+        run: |
+          chmod +x build.sh scripts/generate-icon.sh scripts/run-tests.sh scripts/package-dmg.sh
+          ./scripts/run-tests.sh
+
+      - name: Build arm64 .app & Package .dmg
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
+        run: |
+          ./scripts/package-dmg.sh
+          ls -lh dist/
+
+      - name: Verify arm64 Binary & Code Signature
+        shell: bash
+        run: |
+          lipo -info build/EnvLauncher.app/Contents/MacOS/EnvLauncher
+          lipo -info build/EnvLauncher.app/Contents/Resources/EnvLauncherShim
+          codesign --verify --deep --strict build/EnvLauncher.app
+
+      - name: Upload DMG Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: EnvLauncher-${{ steps.meta.outputs.version }}-macOS14+-arm64
+          path: |
+            dist/*.dmg
+            dist/*.dmg.sha256
+          retention-days: 30
+
+      - name: Publish Formal GitHub Release (on v* tag)
+        if: steps.meta.outputs.is_tag == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.release_tag }}
+          name: EnvLauncher ${{ steps.meta.outputs.release_tag }}
+          generate_release_notes: true
+          files: |
+            dist/*.dmg
+            dist/*.dmg.sha256
+
+      - name: Update Rolling Nightly Release (on main/master push)
+        if: github.event_name == 'push' && steps.meta.outputs.is_tag == 'false'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: nightly
+          name: EnvLauncher Nightly (Latest Build)
+          prerelease: true
+          make_latest: false
+          body: |
+            自动构建于提交 `${{ github.sha }}`（版本 `${{ steps.meta.outputs.version }}`）。
+            适用于 **macOS 14.0 Sonoma 及以上**（Apple Silicon `arm64`）。
+          files: |
+            dist/*.dmg
+            dist/*.dmg.sha256
