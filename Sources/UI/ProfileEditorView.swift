@@ -34,6 +34,9 @@ struct ProfileEditorView: View {
                     HStack(spacing: 8) {
                         Text(profile.name)
                             .font(.title3.weight(.semibold))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .layoutPriority(1)
 
                         if isRunning {
                             HStack(spacing: 4) {
@@ -43,40 +46,24 @@ struct ProfileEditorView: View {
                                 Text("运行中")
                                     .font(.caption2.weight(.medium))
                                     .foregroundColor(.secondary)
+                                    .lineLimit(1)
                             }
+                            .fixedSize(horizontal: true, vertical: false)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(Color.green.opacity(0.10))
                             .cornerRadius(5)
                         }
-
-                        if dockStatus.isWrapperPinned {
-                            BadgeChip(text: "已添加到程序坞", tint: .accentColor)
-                                .transition(.opacity.combined(with: .scale(scale: 0.95)))
-                        }
                     }
 
-                    HStack(spacing: 5) {
-                        Text(profile.appPath)
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-
-                        if dockStatus.isWrapperPinned, let wrapperPath = profile.wrapperPath, !wrapperPath.isEmpty {
-                            Image(systemName: "arrow.right")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundColor(.accentColor)
-
-                            Text(wrapperPath)
-                                .font(.caption)
-                                .foregroundColor(.accentColor)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                .help(wrapperPath)
-                        }
-                    }
+                    Text(profile.appPath)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(profile.appPath)
                 }
+                .frame(minWidth: 0, alignment: .leading)
 
                 Spacer()
 
@@ -250,8 +237,16 @@ struct ProfileEditorView: View {
 
                     VStack(alignment: .leading, spacing: 2) {
                         if let wrapperPath = profile.wrapperPath, diskStatus.wrapperExists {
-                            Text("启动副本已关联（修改变量后实时生效，无需重新生成）")
-                                .font(.caption.weight(.medium))
+                            HStack(spacing: 6) {
+                                Text("启动副本已关联（修改变量后实时生效，无需重新生成）")
+                                    .font(.caption.weight(.medium))
+                                    .lineLimit(1)
+
+                                if dockStatus.isWrapperPinned {
+                                    BadgeChip(text: "已添加到程序坞", tint: .accentColor)
+                                        .transition(.opacity.combined(with: .scale(scale: 0.95)))
+                                }
+                            }
                             Text(wrapperPath)
                                 .font(.caption2)
                                 .foregroundColor(.secondary)

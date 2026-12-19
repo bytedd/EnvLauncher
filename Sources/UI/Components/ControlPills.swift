@@ -140,6 +140,8 @@ struct BadgeChip: View {
     var body: some View {
         Text(text)
             .font(.caption2.weight(fontWeight))
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, horizontalPadding)
             .padding(.vertical, 2)
             .background(tint.opacity(0.13))
