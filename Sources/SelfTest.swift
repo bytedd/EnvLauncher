@@ -326,6 +326,24 @@ enum SelfTestRunner {
             "Dock replace-in-place deduplicates existing wrapper and keeps exact original slot"
         )
 
+        // Duplicate wrapper removal & bundleId fallback removal
+        let wechatWrapperBid = "com.local.envlauncher.wrapper.deadbeef"
+        let dupDock: [[String: Any]] = [
+            DockManager.makeDockTile(for: appA, explicitBundleId: "com.test.appa"),
+            DockManager.makeDockTile(for: wrapperWeChat, explicitBundleId: wechatWrapperBid),
+            DockManager.makeDockTile(for: URL(fileURLWithPath: "/Users/test/OtherDir/微信 (Env).app"), explicitBundleId: wechatWrapperBid),
+            DockManager.makeDockTile(for: appC, explicitBundleId: "com.test.appc")
+        ]
+        let (cleanedDock, cleanOutcome) = DockManager.applyRemoveWrapper(
+            to: dupDock,
+            wrapperURL: wrapperWeChat,
+            wrapperBundleId: wechatWrapperBid
+        )
+        assertTrue(
+            cleanOutcome == .removedWrapper && cleanedDock.count == 2,
+            "Dock removeWrapper cleans all matching path & bundleId entries cleanly"
+        )
+
         // 14. Operation Log: 300-entry ring cap & per-app / keyword filtering
         var logConfig = EnvLauncherConfig()
         for i in 1...350 {

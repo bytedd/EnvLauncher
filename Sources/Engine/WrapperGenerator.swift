@@ -292,10 +292,24 @@ enum WrapperGenerator {
     }
 
     private static func drawEnvCornerBadge(in cgContext: CGContext, canvasSize s: CGFloat) {
-        let badgeW = s * 0.48
-        let badgeH = s * 0.24
-        let marginRight = s * 0.055
-        let marginBottom = s * 0.055
+        // Keep the badge and its shadow strictly inside the standard macOS 824x824 squircle
+        // (100/1024 inset, 22.5% corner radius) so macOS 26+ IconServices recognizes the icon
+        // as a native full-size squircle instead of shrinking it into a legacy gray frame.
+        let standardInset = s * (100.0 / 1024.0)
+        let innerSize = s - standardInset * 2.0
+        let innerRect = CGRect(x: standardInset, y: standardInset, width: innerSize, height: innerSize)
+        let innerCornerRadius = innerSize * 0.225
+        let squircleClipPath = CGPath(
+            roundedRect: innerRect,
+            cornerWidth: innerCornerRadius,
+            cornerHeight: innerCornerRadius,
+            transform: nil
+        )
+
+        let badgeW = s * 0.42
+        let badgeH = s * 0.205
+        let marginRight = s * 0.135
+        let marginBottom = s * 0.135
         let badgeRect = CGRect(
             x: s - badgeW - marginRight,
             y: marginBottom,
@@ -303,7 +317,7 @@ enum WrapperGenerator {
             height: badgeH
         )
         let cornerRadius = badgeH * 0.42
-        let borderWidth = max(1.5, s * 0.024)
+        let borderWidth = max(1.5, s * 0.022)
         let badgePath = CGPath(
             roundedRect: badgeRect,
             cornerWidth: cornerRadius,
@@ -311,12 +325,16 @@ enum WrapperGenerator {
             transform: nil
         )
 
+        cgContext.saveGState()
+        cgContext.addPath(squircleClipPath)
+        cgContext.clip()
+
         // Subtle contact shadow so the white border reads cleanly on light/white app icons
         cgContext.saveGState()
         cgContext.setShadow(
-            offset: CGSize(width: 0, height: -s * 0.012),
-            blur: s * 0.03,
-            color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.24)
+            offset: CGSize(width: 0, height: -s * 0.010),
+            blur: s * 0.024,
+            color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.22)
         )
         cgContext.addPath(badgePath)
         cgContext.setFillColor(CGColor(red: 0.0, green: 0.478, blue: 1.0, alpha: 1.0)) // Flat Apple Blue #007AFF
@@ -350,6 +368,8 @@ enum WrapperGenerator {
         cgContext.textMatrix = .identity
         cgContext.textPosition = CGPoint(x: textX, y: textY)
         CTLineDraw(line, cgContext)
+        cgContext.restoreGState()
+
         cgContext.restoreGState()
     }
 

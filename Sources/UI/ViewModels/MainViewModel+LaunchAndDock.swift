@@ -19,23 +19,26 @@ extension MainViewModel {
         let profile = config.profiles[idx]
         let existingWrapperPath = profile.wrapperPath
 
+        let wrapperBundleId = DockManager.wrapperBundleIdentifier(for: profile.id)
         isBusy = true
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var removedFromDock = false
-            if let wp = existingWrapperPath, !wp.isEmpty {
-                let wrapperURL = URL(fileURLWithPath: wp)
-                let dockState = DockManager.inspectStatus(
-                    originalAppPath: profile.appPath,
-                    originalBundleId: profile.bundleIdentifier,
-                    wrapperPath: wp
+            let fallbackURL = URL(fileURLWithPath: existingWrapperPath ?? "")
+            let dockState = DockManager.inspectStatus(
+                originalAppPath: profile.appPath,
+                originalBundleId: profile.bundleIdentifier,
+                wrapperPath: existingWrapperPath,
+                wrapperBundleId: wrapperBundleId
+            )
+            if dockState.isWrapperPinned {
+                let outcome = try? DockManager.removeWrapperFromDock(
+                    wrapperURL: fallbackURL,
+                    wrapperBundleId: wrapperBundleId
                 )
-                if dockState.isWrapperPinned {
-                    let outcome = try? DockManager.removeWrapperFromDock(wrapperURL: wrapperURL)
-                    removedFromDock = (outcome == .removedWrapper)
-                }
-                if FileManager.default.fileExists(atPath: wp) {
-                    try? FileManager.default.removeItem(at: wrapperURL)
-                }
+                removedFromDock = (outcome == .removedWrapper)
+            }
+            if let wp = existingWrapperPath, !wp.isEmpty, FileManager.default.fileExists(atPath: wp) {
+                try? FileManager.default.removeItem(at: URL(fileURLWithPath: wp))
             }
 
             DispatchQueue.main.async {
@@ -101,9 +104,9 @@ extension MainViewModel {
         }
     }
 
-    // MARK: - Dock Pinning (Appends Launch Copy, Leaves Original Untouched)
+    // MARK: - Dock Pinning Toggle (Pin to End / Remove Launch Copy, Leaves Original Untouched)
 
-    func pinSelectedWrapperToDock() {
+    func toggleSelectedWrapperInDock() {
         guard let idx = selectedProfileIndex else { return }
         let profile = config.profiles[idx]
         guard let existingPath = profile.wrapperPath,
@@ -115,14 +118,30 @@ extension MainViewModel {
 
         flushNow()
         let wrapperURL = URL(fileURLWithPath: existingPath)
+        let wrapperBundleId = DockManager.wrapperBundleIdentifier(for: profile.id)
         isBusy = true
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             do {
-                let outcome = try DockManager.pinWrapperToDock(wrapperURL: wrapperURL)
+                let currentDock = DockManager.inspectStatus(
+                    originalAppPath: profile.appPath,
+                    originalBundleId: profile.bundleIdentifier,
+                    wrapperPath: existingPath,
+                    wrapperBundleId: wrapperBundleId
+                )
+                let outcome: DockActionOutcome
+                if currentDock.isWrapperPinned {
+                    outcome = try DockManager.removeWrapperFromDock(
+                        wrapperURL: wrapperURL,
+                        wrapperBundleId: wrapperBundleId
+                    )
+                } else {
+                    outcome = try DockManager.pinWrapperToDock(wrapperURL: wrapperURL)
+                }
                 DispatchQueue.main.async {
                     guard let self else { return }
                     self.isBusy = false
-                    if case .pinnedNew(let position) = outcome {
+                    switch outcome {
+                    case .pinnedNew(let position):
                         self.logOperation(
                             appName: profile.name,
                             appPath: profile.appPath,
@@ -130,6 +149,16 @@ extension MainViewModel {
                             summary: "将启动副本添加到程序坞第 \(position + 1) 位（保留原应用图标）"
                         )
                         self.flushNow()
+                    case .removedWrapper:
+                        self.logOperation(
+                            appName: profile.name,
+                            appPath: profile.appPath,
+                            action: .dockAction,
+                            summary: "将启动副本从程序坞移除（保留启动副本文件与原应用图标）"
+                        )
+                        self.flushNow()
+                    default:
+                        break
                     }
                     self.refreshDiskStatusCache()
                 }

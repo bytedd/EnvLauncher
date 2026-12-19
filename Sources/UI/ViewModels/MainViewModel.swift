@@ -178,7 +178,8 @@ final class MainViewModel: ObservableObject {
                     in: dockTiles,
                     originalAppPath: p.appPath,
                     originalBundleId: p.bundleIdentifier,
-                    wrapperPath: wrapperOK ? p.wrapperPath : nil
+                    wrapperPath: wrapperOK ? p.wrapperPath : nil,
+                    wrapperBundleId: wrapperOK ? DockManager.wrapperBundleIdentifier(for: p.id) : nil
                 )
             }
 

@@ -56,17 +56,24 @@ enum DockManager {
         readPersistentApps() ?? []
     }
 
+    static func wrapperBundleIdentifier(for profileId: UUID) -> String {
+        let suffix = profileId.uuidString.lowercased().replacingOccurrences(of: "-", with: "")
+        return "com.local.envlauncher.wrapper.\(suffix)"
+    }
+
     static func inspectStatus(
         originalAppPath: String,
         originalBundleId: String?,
-        wrapperPath: String?
+        wrapperPath: String?,
+        wrapperBundleId: String? = nil
     ) -> ProfileDockStatus {
         guard let tiles = readPersistentApps() else { return .empty }
         return inspectStatus(
             in: tiles,
             originalAppPath: originalAppPath,
             originalBundleId: originalBundleId,
-            wrapperPath: wrapperPath
+            wrapperPath: wrapperPath,
+            wrapperBundleId: wrapperBundleId
         )
     }
 
@@ -74,12 +81,15 @@ enum DockManager {
         in tiles: [[String: Any]],
         originalAppPath: String,
         originalBundleId: String?,
-        wrapperPath: String?
+        wrapperPath: String?,
+        wrapperBundleId: String? = nil
     ) -> ProfileDockStatus {
         let origIdx = findTileIndex(in: tiles, appPath: originalAppPath, bundleId: originalBundleId)
         let wrapIdx: Int?
         if let wp = wrapperPath, !wp.isEmpty {
-            wrapIdx = findTileIndex(in: tiles, appPath: wp, bundleId: nil)
+            wrapIdx = findTileIndex(in: tiles, appPath: wp, bundleId: wrapperBundleId)
+        } else if let wbid = wrapperBundleId, !wbid.isEmpty {
+            wrapIdx = findTileIndex(in: tiles, appPath: "", bundleId: wbid)
         } else {
             wrapIdx = nil
         }
@@ -157,12 +167,16 @@ enum DockManager {
         return outcome
     }
 
-    /// Removes the wrapper `.app` from the permanent Dock.
-    static func removeWrapperFromDock(wrapperURL: URL) throws -> DockActionOutcome {
+    /// Removes all matching wrapper `.app` entries from the permanent Dock (matched by path or wrapper bundle ID).
+    static func removeWrapperFromDock(wrapperURL: URL, wrapperBundleId: String? = nil) throws -> DockActionOutcome {
         guard let tiles = readPersistentApps() else {
             throw DockManagerError.readDockPreferencesFailed
         }
-        let (updated, outcome) = applyRemoveWrapper(to: tiles, wrapperURL: wrapperURL.standardizedFileURL)
+        let (updated, outcome) = applyRemoveWrapper(
+            to: tiles,
+            wrapperURL: wrapperURL.standardizedFileURL,
+            wrapperBundleId: wrapperBundleId
+        )
         if outcome == .notPresent {
             return outcome
         }
@@ -241,14 +255,26 @@ enum DockManager {
 
     static func applyRemoveWrapper(
         to tiles: [[String: Any]],
-        wrapperURL: URL
+        wrapperURL: URL,
+        wrapperBundleId: String? = nil
     ) -> ([[String: Any]], DockActionOutcome) {
-        var updated = tiles
-        guard let wrapIdx = findTileIndex(in: updated, appPath: wrapperURL.path, bundleId: nil) else {
-            return (tiles, .notPresent)
+        let targetPath = standardizePath(wrapperURL.path)
+        var removedAny = false
+        let updated = tiles.filter { tile in
+            let pathMatches = !targetPath.isEmpty && normalizedAppPath(from: tile) == targetPath
+            let bundleMatches: Bool
+            if let wbid = wrapperBundleId, !wbid.isEmpty, let tileBid = bundleIdentifier(from: tile) {
+                bundleMatches = (tileBid == wbid)
+            } else {
+                bundleMatches = false
+            }
+            if pathMatches || bundleMatches {
+                removedAny = true
+                return false
+            }
+            return true
         }
-        updated.remove(at: wrapIdx)
-        return (updated, .removedWrapper)
+        return removedAny ? (updated, .removedWrapper) : (tiles, .notPresent)
     }
 
     // MARK: - Tile Helpers
@@ -278,15 +304,31 @@ enum DockManager {
     }
 
     static func normalizedAppPath(from tile: [String: Any]) -> String? {
-        guard let tileData = tile["tile-data"] as? [String: Any],
-              let fileData = tileData["file-data"] as? [String: Any],
-              let rawURLString = fileData["_CFURLString"] as? String else {
-            return nil
+        guard let tileData = tile["tile-data"] as? [String: Any] else { return nil }
+        if let fileData = tileData["file-data"] as? [String: Any],
+           let rawURLString = fileData["_CFURLString"] as? String {
+            if let url = URL(string: rawURLString), url.isFileURL {
+                return standardizePath(url.path)
+            }
+            if rawURLString.hasPrefix("file://") {
+                let stripped = String(rawURLString.dropFirst("file://".count))
+                return standardizePath(stripped.removingPercentEncoding ?? stripped)
+            }
+            return standardizePath(rawURLString.removingPercentEncoding ?? rawURLString)
         }
-        if let url = URL(string: rawURLString), url.isFileURL {
-            return standardizePath(url.path)
+        // Fallback: resolve Dock's own bookmark data (`book`) if `_CFURLString` is absent
+        if let bookmarkData = tileData["book"] as? Data {
+            var isStale = false
+            if let resolved = try? URL(
+                resolvingBookmarkData: bookmarkData,
+                options: [.withoutUI, .withoutMounting],
+                relativeTo: nil,
+                bookmarkDataIsStale: &isStale
+            ) {
+                return standardizePath(resolved.path)
+            }
         }
-        return standardizePath(rawURLString)
+        return nil
     }
 
     static func bundleIdentifier(from tile: [String: Any]) -> String? {
@@ -299,14 +341,16 @@ enum DockManager {
         appPath: String,
         bundleId: String?
     ) -> Int? {
-        let targetPath = standardizePath(appPath)
-        // First pass: exact standardized path match (most precise)
-        for (idx, tile) in tiles.enumerated() {
-            if let tilePath = normalizedAppPath(from: tile), tilePath == targetPath {
-                return idx
+        if !appPath.isEmpty {
+            let targetPath = standardizePath(appPath)
+            // First pass: exact standardized path match (most precise)
+            for (idx, tile) in tiles.enumerated() {
+                if let tilePath = normalizedAppPath(from: tile), tilePath == targetPath {
+                    return idx
+                }
             }
         }
-        // Second pass: bundle identifier fallback (handles symlinked paths like /System/Cryptexes or /Applications)
+        // Second pass: bundle identifier fallback (handles symlinked, renamed, or NFD/NFC paths)
         if let bundleId, !bundleId.isEmpty {
             for (idx, tile) in tiles.enumerated() {
                 if let tileBid = bundleIdentifier(from: tile), tileBid == bundleId {
@@ -318,7 +362,7 @@ enum DockManager {
     }
 
     private static func standardizePath(_ raw: String) -> String {
-        var path = URL(fileURLWithPath: raw).standardizedFileURL.path
+        var path = URL(fileURLWithPath: raw).standardizedFileURL.path.precomposedStringWithCanonicalMapping
         while path.count > 1 && path.hasSuffix("/") {
             path.removeLast()
         }
@@ -328,37 +372,63 @@ enum DockManager {
     // MARK: - CFPreferences I/O & Dock Restart
 
     private static func readPersistentApps() -> [[String: Any]]? {
-        CFPreferencesAppSynchronize(dockDomain)
-        guard let raw = CFPreferencesCopyAppValue(persistentAppsKey, dockDomain) else {
+        CFPreferencesSynchronize(dockDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        guard let raw = CFPreferencesCopyValue(
+            persistentAppsKey,
+            dockDomain,
+            kCFPreferencesCurrentUser,
+            kCFPreferencesAnyHost
+        ) else {
             return []
         }
         return raw as? [[String: Any]]
     }
 
     private static func writePersistentAppsAndRestartDock(_ tiles: [[String: Any]]) throws {
-        CFPreferencesSetAppValue(persistentAppsKey, tiles as CFPropertyList, dockDomain)
-        guard CFPreferencesAppSynchronize(dockDomain) else {
+        CFPreferencesSetValue(
+            persistentAppsKey,
+            tiles as CFPropertyList,
+            dockDomain,
+            kCFPreferencesCurrentUser,
+            kCFPreferencesAnyHost
+        )
+        guard CFPreferencesSynchronize(dockDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost) else {
             throw DockManagerError.writeDockPreferencesFailed
         }
 
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/killall")
-        process.arguments = ["Dock"]
-        let errPipe = Pipe()
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = errPipe
-        do {
-            try process.run()
-            process.waitUntilExit()
-            if process.terminationStatus != 0 {
-                let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
-                let errMsg = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "exit \(process.terminationStatus)"
-                throw DockManagerError.dockRestartFailed(errMsg)
+        // Record existing Dock PIDs, then force-terminate (SIGKILL) so Dock cannot flush
+        // its in-memory dirty tile cache back to cfprefsd during SIGTERM shutdown and
+        // overwrite our edit. launchd immediately respawns a clean Dock instance.
+        let oldDockApps = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock")
+        let oldPIDs = Set(oldDockApps.map { $0.processIdentifier })
+        var killedAny = false
+        for app in oldDockApps {
+            if app.forceTerminate() {
+                killedAny = true
             }
-        } catch let error as DockManagerError {
-            throw error
-        } catch {
-            throw DockManagerError.dockRestartFailed(error.localizedDescription)
         }
+        if !killedAny {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/killall")
+            process.arguments = ["-9", "Dock"]
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            try? process.run()
+            process.waitUntilExit()
+        }
+
+        // Wait briefly for launchd to spawn the fresh Dock instance (new PID) so rapid
+        // subsequent clicks never race against a mid-restart Dock.
+        let deadline = Date().addingTimeInterval(1.5)
+        while Date() < deadline {
+            let currentDockApps = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock")
+            if let fresh = currentDockApps.first(where: { !oldPIDs.contains($0.processIdentifier) }),
+               fresh.isFinishedLaunching {
+                Thread.sleep(forTimeInterval: 0.12)
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        CFPreferencesSynchronize(dockDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
     }
 }

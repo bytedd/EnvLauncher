@@ -94,7 +94,7 @@ struct ProfileEditorView: View {
                     )
 
                     Button {
-                        viewModel.pinSelectedWrapperToDock()
+                        viewModel.toggleSelectedWrapperInDock()
                     } label: {
                         Label("添加到程序坞", systemImage: dockStatus.isWrapperPinned ? "pin.fill" : "pin")
                             .font(.system(size: 13, weight: .medium))
@@ -118,7 +118,7 @@ struct ProfileEditorView: View {
                         diskStatus.wrapperExists
                             ? (
                                 dockStatus.isWrapperPinned
-                                    ? "该启动副本已固定在程序坞中（原图标保留，可自行在程序坞移除旧图标）"
+                                    ? "该启动副本已添加到程序坞；再次点击可将其从程序坞移除（不影响副本文件与原应用）"
                                     : "将启动副本追加添加到程序坞末尾（保留原应用图标，旧图标可自行取消固定）"
                             )
                             : "请先开启左侧「生成启动副本」开关后再添加到程序坞"
