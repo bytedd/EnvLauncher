@@ -12,7 +12,7 @@ enum CLIRouter {
 
         if arguments.contains("--help") || arguments.contains("-h") {
             print("""
-            EnvLauncher — macOS 单应用环境变量隔离启动器（方案 A：零全局污染、零破坏目标应用签名）
+            EnvLauncher — macOS 单应用环境变量隔离启动器（零全局污染、零破坏目标应用签名）
 
             用法:
               EnvLauncher                     启动图形界面

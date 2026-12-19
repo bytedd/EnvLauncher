@@ -1,6 +1,6 @@
 # EnvLauncher
 
-macOS 原生单应用环境变量隔离启动器（**方案 A：单应用可见 + 原应用签名零改动**）。
+macOS 原生单应用环境变量隔离启动器（**单应用可见 + 原应用签名零改动**）。
 
 ## 核心特性
 
@@ -29,7 +29,7 @@ EnvLauncher/
 │   │   └── RunningAppMonitor.swift       # 事件驱动 O(1) 运行中应用监控
 │   ├── Engine/
 │   │   ├── AppDiscovery.swift            # 异步扫描本机已安装 .app
-│   │   ├── IsolatedLauncher.swift        # 方案 A 单进程隔离启动与 open --env 命令生成
+│   │   ├── IsolatedLauncher.swift        # 单进程隔离启动与 open --env 命令生成
 │   │   ├── WrapperGenerator.swift        # 原生独立启动器 .app 生成与图标拷贝
 │   │   └── DockManager.swift             # 程序坞固定、原位替换与一键还原
 │   ├── UI/
