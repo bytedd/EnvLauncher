@@ -106,22 +106,15 @@ enum SelfTestRunner {
         }
 
         // 7. 64-way concurrent read/write stress test on ProfileStore
-        let stressGroup = DispatchGroup()
-        let stressQueue = DispatchQueue(label: "com.local.envlauncher.selftest.stress", attributes: .concurrent)
-        for i in 0..<64 {
-            stressGroup.enter()
-            stressQueue.async {
-                if i % 2 == 0 {
-                    var cfg = sampleConfig
-                    cfg.profiles[0].name = "Concurrent-\(i)"
-                    try? store.save(cfg)
-                } else {
-                    _ = store.load()
-                }
-                stressGroup.leave()
+        DispatchQueue.concurrentPerform(iterations: 64) { i in
+            if i % 2 == 0 {
+                var cfg = sampleConfig
+                cfg.profiles[0].name = "Concurrent-\(i)"
+                try? store.save(cfg)
+            } else {
+                _ = store.load()
             }
         }
-        stressGroup.wait()
         let postStressAttrs = try? FileManager.default.attributesOfItem(atPath: configURL.path)
         let postStressPerms = (postStressAttrs?[.posixPermissions] as? NSNumber)?.intValue
         assertTrue(postStressPerms == 0o600 && store.load().profiles.count == 1, "64-way concurrent store stress test preserves integrity & 0600")
@@ -195,6 +188,13 @@ enum SelfTestRunner {
                 let payloadPath = generatedWrapper.appendingPathComponent("Contents/Resources/launcher-config.json").path
                 let payloadPerms = (try? FileManager.default.attributesOfItem(atPath: payloadPath)[.posixPermissions] as? NSNumber)?.intValue
                 assertTrue(payloadPerms == 0o600, "Wrapper launcher-config.json enforces 0600 permissions")
+
+                let iconURL = generatedWrapper.appendingPathComponent("Contents/Resources/AppIcon.icns")
+                let iconData = try? Data(contentsOf: iconURL)
+                assertTrue(
+                    iconData != nil && iconData!.count > 1024 && iconData!.prefix(4) == Data("icns".utf8),
+                    "Wrapper generates valid multi-resolution badged AppIcon.icns"
+                )
 
                 let afterData = try Data(contentsOf: fakeTargetPlist)
                 let afterModDate = try FileManager.default.attributesOfItem(atPath: fakeTargetPlist.path)[.modificationDate] as? Date

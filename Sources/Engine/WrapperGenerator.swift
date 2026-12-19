@@ -1,4 +1,5 @@
 import AppKit
+import CoreText
 import Foundation
 
 enum WrapperGeneratorError: LocalizedError {
@@ -131,8 +132,8 @@ enum WrapperGenerator {
         try fm.copyItem(at: shimURL, to: destExecutableURL)
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: destExecutableURL.path)
 
-        // 2. Copy target app's .icns icon (read-only from target app) so Dock & Spotlight look native
-        let iconFileName = copyTargetAppIcon(from: targetURL, into: resourcesURL)
+        // 2. Render target app's icon with a crisp flat "ENV" corner badge (read-only from target app)
+        let iconFileName = buildBadgedTargetAppIcon(from: targetURL, into: resourcesURL)
 
         // 3. Write launcher-config.json (0600 permissions so secrets stay private)
         let payload = WrapperLauncherPayload(
@@ -188,49 +189,51 @@ enum WrapperGenerator {
         return wrapperURL
     }
 
-    private static func copyTargetAppIcon(from targetAppURL: URL, into resourcesURL: URL) -> String? {
+    private static func loadBaseIconImage(from targetAppURL: URL) -> NSImage {
         let fm = FileManager.default
-        let targetBundle = Bundle(url: targetAppURL)
+        let infoPlistURL = targetAppURL.appendingPathComponent("Contents/Info.plist")
         let targetResources = targetAppURL.appendingPathComponent("Contents/Resources", isDirectory: true)
 
-        if var rawIconName = targetBundle?.object(forInfoDictionaryKey: "CFBundleIconFile") as? String, !rawIconName.isEmpty {
+        if let info = NSDictionary(contentsOf: infoPlistURL) as? [String: Any],
+           var rawIconName = info["CFBundleIconFile"] as? String,
+           !rawIconName.isEmpty {
             if !rawIconName.lowercased().hasSuffix(".icns") {
                 rawIconName += ".icns"
             }
             let sourceIcon = targetResources.appendingPathComponent(rawIconName)
-            if fm.fileExists(atPath: sourceIcon.path) {
-                let destIcon = resourcesURL.appendingPathComponent("AppIcon.icns")
-                try? fm.copyItem(at: sourceIcon, to: destIcon)
-                if fm.fileExists(atPath: destIcon.path) {
-                    return "AppIcon"
-                }
+            if fm.fileExists(atPath: sourceIcon.path), let image = NSImage(contentsOf: sourceIcon) {
+                return image
             }
         }
 
-        // Fallback 1: search for any .icns in target app's Resources
         if let items = try? fm.contentsOfDirectory(at: targetResources, includingPropertiesForKeys: nil),
-           let firstIcns = items.first(where: { $0.pathExtension.lowercased() == "icns" }) {
-            let destIcon = resourcesURL.appendingPathComponent("AppIcon.icns")
-            try? fm.copyItem(at: firstIcns, to: destIcon)
-            if fm.fileExists(atPath: destIcon.path) {
-                return "AppIcon"
-            }
+           let firstIcns = items.first(where: { $0.pathExtension.lowercased() == "icns" }),
+           let image = NSImage(contentsOf: firstIcns) {
+            return image
         }
 
-        // Fallback 2: render NSWorkspace icon (covers modern Assets.car-only apps) into a standard ICNS container
-        let renderedIcon = NSWorkspace.shared.icon(forFile: targetAppURL.path)
+        // Covers modern Assets.car-only apps (e.g., system apps and Electron/SwiftUI bundles)
+        return NSWorkspace.shared.icon(forFile: targetAppURL.path)
+    }
+
+    private static func buildBadgedTargetAppIcon(from targetAppURL: URL, into resourcesURL: URL) -> String? {
+        let baseIcon = loadBaseIconImage(from: targetAppURL)
         let destIcon = resourcesURL.appendingPathComponent("AppIcon.icns")
-        if writeICNS(from: renderedIcon, to: destIcon) {
+        if writeBadgedICNS(from: baseIcon, to: destIcon) {
             return "AppIcon"
         }
         return nil
     }
 
-    private static func writeICNS(from image: NSImage, to destination: URL) -> Bool {
+    /// Renders a multi-resolution ICNS combining the target app icon with a flat, high-contrast
+    /// "ENV" corner badge in the bottom-right so users can distinguish launch copies in the Dock.
+    private static func writeBadgedICNS(from image: NSImage, to destination: URL) -> Bool {
         let sizes: [(String, Int)] = [
+            ("ic12", 64),
             ("ic07", 128),
             ("ic08", 256),
-            ("ic09", 512)
+            ("ic09", 512),
+            ("ic10", 1024)
         ]
         var chunks = Data()
         for (fourCC, dim) in sizes {
@@ -247,18 +250,28 @@ enum WrapperGenerator {
                 bitsPerPixel: 0
             ) else { continue }
             rep.size = NSSize(width: dim, height: dim)
+
             NSGraphicsContext.saveGraphicsState()
             if let ctx = NSGraphicsContext(bitmapImageRep: rep) {
                 NSGraphicsContext.current = ctx
                 ctx.imageInterpolation = .high
+                ctx.shouldAntialias = true
+
+                let canvasRect = NSRect(x: 0, y: 0, width: dim, height: dim)
+                NSColor.clear.setFill()
+                canvasRect.fill()
+
                 image.draw(
-                    in: NSRect(x: 0, y: 0, width: dim, height: dim),
+                    in: canvasRect,
                     from: .zero,
-                    operation: .copy,
+                    operation: .sourceOver,
                     fraction: 1.0
                 )
+
+                drawEnvCornerBadge(in: ctx.cgContext, canvasSize: CGFloat(dim))
             }
             NSGraphicsContext.restoreGraphicsState()
+
             guard let pngData = rep.representation(using: .png, properties: [:]) else { continue }
             var chunkLength = UInt32(8 + pngData.count).bigEndian
             chunks.append(contentsOf: fourCC.utf8)
@@ -276,6 +289,68 @@ enum WrapperGenerator {
         } catch {
             return false
         }
+    }
+
+    private static func drawEnvCornerBadge(in cgContext: CGContext, canvasSize s: CGFloat) {
+        let badgeW = s * 0.48
+        let badgeH = s * 0.24
+        let marginRight = s * 0.055
+        let marginBottom = s * 0.055
+        let badgeRect = CGRect(
+            x: s - badgeW - marginRight,
+            y: marginBottom,
+            width: badgeW,
+            height: badgeH
+        )
+        let cornerRadius = badgeH * 0.42
+        let borderWidth = max(1.5, s * 0.024)
+        let badgePath = CGPath(
+            roundedRect: badgeRect,
+            cornerWidth: cornerRadius,
+            cornerHeight: cornerRadius,
+            transform: nil
+        )
+
+        // Subtle contact shadow so the white border reads cleanly on light/white app icons
+        cgContext.saveGState()
+        cgContext.setShadow(
+            offset: CGSize(width: 0, height: -s * 0.012),
+            blur: s * 0.03,
+            color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.24)
+        )
+        cgContext.addPath(badgePath)
+        cgContext.setFillColor(CGColor(red: 0.0, green: 0.478, blue: 1.0, alpha: 1.0)) // Flat Apple Blue #007AFF
+        cgContext.fillPath()
+        cgContext.restoreGState()
+
+        // Crisp flat white outer border for clean separation against both dark and colorful icons
+        cgContext.saveGState()
+        cgContext.addPath(badgePath)
+        cgContext.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        cgContext.setLineWidth(borderWidth)
+        cgContext.strokePath()
+        cgContext.restoreGState()
+
+        // Centered bold "ENV" label using exact glyph bounds via CoreText
+        let fontSize = badgeH * 0.62
+        let font = NSFont.systemFont(ofSize: fontSize, weight: .heavy)
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: NSColor.white,
+            .kern: fontSize * 0.04
+        ]
+        let attrString = NSAttributedString(string: "ENV", attributes: attrs)
+        let line = CTLineCreateWithAttributedString(attrString)
+        let glyphBounds = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+
+        let textX = badgeRect.midX - glyphBounds.width / 2.0 - glyphBounds.origin.x
+        let textY = badgeRect.midY - glyphBounds.height / 2.0 - glyphBounds.origin.y
+
+        cgContext.saveGState()
+        cgContext.textMatrix = .identity
+        cgContext.textPosition = CGPoint(x: textX, y: textY)
+        CTLineDraw(line, cgContext)
+        cgContext.restoreGState()
     }
 
     private static func adHocSign(bundleURL: URL) {

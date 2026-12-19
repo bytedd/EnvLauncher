@@ -102,8 +102,8 @@ struct ProfileEditorView: View {
                     )
                     .help(
                         diskStatus.wrapperExists
-                            ? "已生成新的启动副本（通过它附带环境变量启动原软件）；关闭后将删除副本并自动清理程序坞图标"
-                            : "开启后生成一个新的启动副本（图标与原软件一致），打开它即可自动注入环境变量并启动原软件"
+                            ? "已生成带 ENV 角标的启动副本（通过它附带环境变量启动原软件）；关闭后将删除副本并自动清理程序坞图标"
+                            : "开启后生成一个新的启动副本（右下角带 ENV 角标以区分原应用），打开它即可自动注入环境变量并启动原软件"
                     )
 
                     Button {
@@ -262,7 +262,7 @@ struct ProfileEditorView: View {
                             Text("启动副本未启用")
                                 .font(.caption.weight(.medium))
                                 .foregroundColor(.secondary)
-                            Text("打开右上角「生成启动副本」开关，即可生成与原应用图标一致的启动副本（默认保存至 ~/Applications/EnvLaunchers）。")
+                            Text("打开右上角「生成启动副本」开关，即可生成带 ENV 角标的启动副本（默认保存至 ~/Applications/EnvLaunchers）。")
                                 .font(.caption2)
                                 .foregroundColor(.secondary)
                         }
